@@ -1149,6 +1149,8 @@ where
             stream::write(&mut self.stream, Frame::Grease)
                 .await
                 .map_err(|e| self.handle_quic_stream_error(e))?;
+            #[cfg(feature = "tracing")]
+            tracing::info!("wrote grease frame before FIN on stream {}", self.stream.send_id());
             self.send_grease_frame = false;
         }
 
