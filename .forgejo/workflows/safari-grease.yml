@@ -15,8 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, macos-27]
-    env:
-      OUT: ${{ runner.temp }}/wt-interop
     steps:
       - uses: https://data.forgejo.org/actions/checkout@v4
 
@@ -38,6 +36,8 @@ jobs:
         run: sudo -n safaridriver --enable || echo "could not run sudo safaridriver --enable; assuming it is already enabled"
 
       - name: Build server
+        env:
+          OUT: ${{ runner.temp }}/wt-interop
         run: |
           mkdir -p "$OUT"
           touch "$OUT/started"
@@ -50,6 +50,8 @@ jobs:
 
       - name: Collect crash reports
         if: always()
+        env:
+          OUT: ${{ runner.temp }}/wt-interop
         run: |
           mkdir -p "$OUT/crashes"
           find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -newer "$OUT/started" \
