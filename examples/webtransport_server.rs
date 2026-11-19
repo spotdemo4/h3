@@ -137,7 +137,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .enable_datagram(true)
                         .max_webtransport_sessions(1)
                         .webtransport_drafts(drafts)
-                        .send_grease(true)
+                        .send_grease(false)
                         .build(h3_quinn::Connection::new(conn))
                         .await
                         .unwrap();
