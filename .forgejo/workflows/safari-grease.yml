@@ -1,0 +1,78 @@
+name: Safari grease check
+
+# Checks whether Safari still loses the page when a frame of an unknown type (h3's grease frame)
+# follows WT_CLOSE_SESSION on the CONNECT stream. Throwaway branch, not meant for master.
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  safari:
+    name: Safari (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-27]
+    env:
+      OUT: ${{ runner.temp }}/wt-interop
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@v4
+
+      - name: Show environment
+        run: |
+          sw_vers
+          echo "Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString)"
+          safaridriver --version || true
+          for c in cargo rustup nix brew python3 openssl; do printf '%s: ' "$c"; command -v "$c" || echo missing; done
+
+      - name: Install Rust
+        run: |
+          if ! command -v cargo >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+          fi
+
+      - name: Enable safaridriver
+        run: sudo -n safaridriver --enable || echo "could not run sudo safaridriver --enable; assuming it is already enabled"
+
+      - name: Build server
+        run: |
+          mkdir -p "$OUT"
+          touch "$OUT/started"
+          cargo build --example webtransport_server
+
+      - name: Run interop test (trusted)
+        env:
+          WT_INTEROP_OUT: ${{ runner.temp }}/wt-interop/trusted
+        run: ci/webtransport-interop/interop.sh safari trusted
+
+      - name: Collect crash reports
+        if: always()
+        run: |
+          mkdir -p "$OUT/crashes"
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -newer "$OUT/started" \
+            \( -iname '*webkit*' -o -iname '*safari*' -o -iname '*webcontent*' -o -iname '*networking*' \) \
+            -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
+          ls -la "$OUT/crashes"
+          log show --last 15m --style compact \
+            --predicate 'process BEGINSWITH "com.apple.WebKit" OR process == "Safari" OR process == "safaridriver" OR process == "ReportCrash"' \
+            2>/dev/null | tail -n 20000 >"$OUT/crashes/unified.log" || true
+          grep -iE "crash|terminat|exception" "$OUT/crashes/unified.log" | grep -v launchservicesd | tail -n 60 || true
+
+      # The runners are self-hosted, so take the throwaway test CA back out of the System keychain.
+      - name: Remove test CA
+        if: always()
+        run: |
+          while sha=$(security find-certificate -c "h3 interop test CA" -Z /Library/Keychains/System.keychain 2>/dev/null | awk '/SHA-1/ {print $3}' | head -n1) && [ -n "$sha" ]; do
+            sudo -n security delete-certificate -Z "$sha" /Library/Keychains/System.keychain || break
+            echo "removed test CA $sha"
+          done
+
+      - name: Upload logs
+        if: always()
+        uses: https://data.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
+        with:
+          name: wt-interop-${{ matrix.os }}
+          path: ${{ runner.temp }}/wt-interop
