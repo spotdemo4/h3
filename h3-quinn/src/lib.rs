@@ -362,6 +362,10 @@ where
     fn send_id(&self) -> StreamId {
         self.send.send_id()
     }
+
+    fn set_priority(&mut self, priority: i32) {
+        self.send.set_priority(priority)
+    }
 }
 impl<B> quic::SendStreamUnframed<B> for BidiStream<B>
 where
@@ -551,6 +555,12 @@ where
             stopped: None,
         }
     }
+
+    /// The stream's priority, which [`quic::SendStream::set_priority`] sets, or `None` once the
+    /// stream has ended.
+    pub fn priority(&self) -> Option<i32> {
+        self.stream.priority().ok()
+    }
 }
 
 impl<B> quic::SendStream<B> for SendStream<B>
@@ -633,6 +643,12 @@ where
     fn send_id(&self) -> StreamId {
         let num: u64 = self.stream.id().into();
         num.try_into().expect("invalid stream id")
+    }
+
+    #[cfg_attr(feature = "tracing", instrument(skip_all, level = "trace"))]
+    fn set_priority(&mut self, priority: i32) {
+        // Fails only once the stream has ended, when its priority no longer matters.
+        let _ = self.stream.set_priority(priority);
     }
 }
 

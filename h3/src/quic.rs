@@ -255,6 +255,17 @@ pub trait SendStream<B: Buf> {
 
     /// Get QUIC send stream id
     fn send_id(&self) -> StreamId;
+
+    /// Sets the priority of the stream's data relative to the connection's other streams, as
+    /// [`quinn::SendStream::set_priority`] does: streams with a higher priority send first, and
+    /// streams start at 0. It applies to data not yet sent.
+    ///
+    /// Implementations without stream priorities ignore it, which the default does.
+    ///
+    /// [`quinn::SendStream::set_priority`]: https://docs.rs/quinn/latest/quinn/struct.SendStream.html#method.set_priority
+    fn set_priority(&mut self, priority: i32) {
+        let _ = priority;
+    }
 }
 
 /// Allows sending unframed pure bytes to a stream. Similar to [`AsyncWrite`](https://docs.rs/tokio/latest/tokio/io/trait.AsyncWrite.html)
