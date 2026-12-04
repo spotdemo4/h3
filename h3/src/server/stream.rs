@@ -291,6 +291,12 @@ where
     pub fn set_priority(&mut self, priority: i32) {
         self.inner.stream.set_priority(priority)
     }
+
+    /// The response's priority, which [`RequestStream::set_priority`] sets; see
+    /// [`quic::SendStream::priority`].
+    pub fn priority(&self) -> Option<i32> {
+        self.inner.stream.priority()
+    }
 }
 
 impl<S, B> RequestStream<S, B>

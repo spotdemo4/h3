@@ -266,6 +266,13 @@ pub trait SendStream<B: Buf> {
     fn set_priority(&mut self, priority: i32) {
         let _ = priority;
     }
+
+    /// The stream's priority, which [`SendStream::set_priority`] sets, or `None` when the
+    /// implementation has no stream priorities or the stream has ended, which the default
+    /// reports.
+    fn priority(&self) -> Option<i32> {
+        None
+    }
 }
 
 /// Allows sending unframed pure bytes to a stream. Similar to [`AsyncWrite`](https://docs.rs/tokio/latest/tokio/io/trait.AsyncWrite.html)
