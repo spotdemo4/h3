@@ -332,6 +332,10 @@ where
     fn set_priority(&mut self, priority: i32) {
         self.stream.set_priority(priority)
     }
+
+    fn priority(&self) -> Option<i32> {
+        self.stream.priority()
+    }
 }
 
 impl<S, B> futures_util::io::AsyncWrite for SendStream<S, B>
@@ -502,6 +506,13 @@ where
 
     fn set_priority(&mut self, priority: i32) {
         self.parts().0.set_priority(priority)
+    }
+
+    fn priority(&self) -> Option<i32> {
+        self.stream
+            .as_ref()
+            .expect("stream is only taken by split")
+            .priority()
     }
 }
 

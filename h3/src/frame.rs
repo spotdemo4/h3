@@ -207,6 +207,10 @@ where
     fn set_priority(&mut self, priority: i32) {
         self.stream.set_priority(priority)
     }
+
+    fn priority(&self) -> Option<i32> {
+        self.stream.priority()
+    }
 }
 
 impl<S, B> FrameStream<S, B>

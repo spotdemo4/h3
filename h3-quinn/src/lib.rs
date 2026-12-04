@@ -366,6 +366,10 @@ where
     fn set_priority(&mut self, priority: i32) {
         self.send.set_priority(priority)
     }
+
+    fn priority(&self) -> Option<i32> {
+        quic::SendStream::priority(&self.send)
+    }
 }
 impl<B> quic::SendStreamUnframed<B> for BidiStream<B>
 where
@@ -649,6 +653,10 @@ where
     fn set_priority(&mut self, priority: i32) {
         // Fails only once the stream has ended, when its priority no longer matters.
         let _ = self.stream.set_priority(priority);
+    }
+
+    fn priority(&self) -> Option<i32> {
+        self.stream.priority().ok()
     }
 }
 
