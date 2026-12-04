@@ -328,6 +328,10 @@ where
         self.guard
             .poll(&mut self.stream, cx, session_gone, |s, cx| s.poll_ready(cx))
     }
+
+    fn set_priority(&mut self, priority: i32) {
+        self.stream.set_priority(priority)
+    }
 }
 
 impl<S, B> futures_util::io::AsyncWrite for SendStream<S, B>
@@ -494,6 +498,10 @@ where
             return Err(session_gone());
         }
         stream.send_data(data)
+    }
+
+    fn set_priority(&mut self, priority: i32) {
+        self.parts().0.set_priority(priority)
     }
 }
 

@@ -555,6 +555,10 @@ where
     fn send_data<T: Into<WriteBuf<B>>>(&mut self, data: T) -> Result<(), StreamErrorIncoming> {
         self.stream.send_data(data)
     }
+
+    fn set_priority(&mut self, priority: i32) {
+        self.stream.set_priority(priority)
+    }
 }
 
 impl<S, B> SendStreamUnframed<B> for BufRecvStream<S, B>

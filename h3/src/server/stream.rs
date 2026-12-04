@@ -285,6 +285,12 @@ where
     pub fn send_id(&self) -> StreamId {
         self.inner.stream.send_id()
     }
+
+    /// Sets the priority of the response's data relative to the connection's other streams; see
+    /// [`quic::SendStream::set_priority`].
+    pub fn set_priority(&mut self, priority: i32) {
+        self.inner.stream.set_priority(priority)
+    }
 }
 
 impl<S, B> RequestStream<S, B>

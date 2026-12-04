@@ -203,6 +203,10 @@ where
     fn send_id(&self) -> StreamId {
         self.stream.send_id()
     }
+
+    fn set_priority(&mut self, priority: i32) {
+        self.stream.set_priority(priority)
+    }
 }
 
 impl<S, B> FrameStream<S, B>
