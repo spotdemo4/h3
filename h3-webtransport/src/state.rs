@@ -101,11 +101,12 @@ impl SessionState {
     }
 }
 
+/// Tasks to wake together
 #[derive(Debug, Default)]
-struct WakerSet(Mutex<Vec<Waker>>);
+pub(crate) struct WakerSet(Mutex<Vec<Waker>>);
 
 impl WakerSet {
-    fn register(&self, waker: &Waker) {
+    pub(crate) fn register(&self, waker: &Waker) {
         let mut wakers = self.0.lock().unwrap();
         if !wakers.iter().any(|w| w.will_wake(waker)) {
             wakers.push(waker.clone());

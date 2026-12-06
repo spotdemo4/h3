@@ -26,7 +26,7 @@ use h3_datagram::{
 use http::{HeaderMap, HeaderValue, Method, Request, Response, Uri};
 
 use crate::{
-    session::{self, ConnectStream},
+    session::{self, Acceptors, ConnectStream},
     state::SessionState,
     stream::{BidiStream, RecvStream},
 };
@@ -61,6 +61,9 @@ where
     },
 }
 
+/// A bidirectional stream that the server opened, and the session it belongs to
+type AcceptedBi<C, B> = Option<(SessionId, BidiStream<<C as OpenStreams<B>>::BidiStream, B>)>;
+
 type ConnectSendStream<C, B> =
     RequestStream<<<C as OpenStreams<B>>::BidiStream as quic::BidiStream<B>>::SendStream, B>;
 type ConnectRecvStream<C, B> =
@@ -87,6 +90,10 @@ where
     _send_request: Mutex<SendRequest<C::OpenStreams, B>>,
     connect_stream_id: StreamId,
     connect: ConnectStream<ConnectSendStream<C, B>, ConnectRecvStream<C, B>>,
+    /// Tasks accepting streams from the server
+    acceptors: Acceptors,
+    /// Bidirectional streams from the server whose header has not arrived yet
+    pending_bi: Mutex<Vec<FrameStream<C::BidiStream, B>>>,
     opener: Mutex<C::OpenStreams>,
     /// The server's response to the CONNECT request
     response: Response<()>,
@@ -267,6 +274,8 @@ where
             _send_request: Mutex::new(send_request),
             connect_stream_id,
             connect: ConnectStream::new(send, recv),
+            acceptors: Acceptors::default(),
+            pending_bi: Mutex::default(),
             response,
             draft,
             shared,
@@ -291,50 +300,76 @@ where
         AcceptUni {
             conn: &self.conn,
             session: self.connect.state(),
+            acceptors: &self.acceptors,
         }
     }
 
     /// Accepts an incoming bidirectional stream from the server.
     ///
-    /// This also reads the connection's control stream, which handles a GOAWAY from the server,
-    /// so keep calling it for the lifetime of the session.
+    /// This also reads the connection's control stream, which handles a GOAWAY from the server.
+    /// It can run in a task of its own next to [`Self::accept_uni`].
+    ///
+    /// It is cancel-safe: a stream whose header has not arrived yet is kept for the next call,
+    /// and does not hold up streams opened after it.
     ///
     /// Fails if the server opens a bidirectional stream that is not a WebTransport stream, which
     /// also closes the connection.
     pub async fn accept_bi(
         &self,
     ) -> Result<Option<(SessionId, BidiStream<C::BidiStream, B>)>, ConnectionError> {
-        loop {
-            let stream = poll_fn(|cx| self.conn.lock().unwrap().poll_accept_bidi(cx)).await?;
-            let mut stream = FrameStream::new(BufRecvStream::new(stream));
+        poll_fn(|cx| self.poll_accept_bi(cx)).await
+    }
 
-            let error = match poll_fn(|cx| stream.poll_next(cx)).await {
-                Ok(Some(Frame::WebTransportStream(session_id))) => {
-                    let stream = stream.into_inner();
-                    return Ok(Some((
-                        session_id,
-                        BidiStream::with_session(stream, self.connect.state().clone()),
-                    )));
-                }
-                // The stream ended or was reset before its header arrived.
-                Ok(None)
-                | Err(FrameStreamError::Quic(StreamErrorIncoming::StreamTerminated { .. })) => {
-                    continue
-                }
-                Err(FrameStreamError::Quic(StreamErrorIncoming::ConnectionErrorIncoming {
-                    connection_error,
-                })) => {
-                    let mut conn = self.conn.lock().unwrap();
-                    return Err(conn.inner.handle_connection_error(connection_error));
-                }
-                Err(FrameStreamError::Quic(StreamErrorIncoming::Unknown(error))) => {
-                    tracing::debug!("Dropping a stream from the server that failed: {error}");
+    fn poll_accept_bi(
+        &self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<AcceptedBi<C, B>, ConnectionError>> {
+        let waker = self.acceptors.waker(cx.waker());
+        let mut cx = Context::from_waker(&waker);
+        let mut conn = self.conn.lock().unwrap();
+        let mut pending = self.pending_bi.lock().unwrap();
+
+        while let Poll::Ready(stream) = conn.poll_accept_bidi(&mut cx) {
+            pending.push(FrameStream::new(BufRecvStream::new(stream?)));
+        }
+
+        // Read the header of each stream that has not been resolved yet
+        let mut i = 0;
+        while i < pending.len() {
+            let error = match pending[i].poll_next(&mut cx) {
+                Poll::Pending => {
+                    i += 1;
                     continue;
                 }
-                Err(FrameStreamError::Proto(error)) => {
+                Poll::Ready(Ok(Some(Frame::WebTransportStream(session_id)))) => {
+                    let stream = pending.remove(i).into_inner();
+                    return Poll::Ready(Ok(Some((
+                        session_id,
+                        BidiStream::with_session(stream, self.connect.state().clone()),
+                    ))));
+                }
+                // The stream ended or was reset before its header arrived.
+                Poll::Ready(Ok(None))
+                | Poll::Ready(Err(FrameStreamError::Quic(
+                    StreamErrorIncoming::StreamTerminated { .. },
+                ))) => {
+                    pending.remove(i);
+                    continue;
+                }
+                Poll::Ready(Err(FrameStreamError::Quic(StreamErrorIncoming::Unknown(error)))) => {
+                    tracing::debug!("Dropping a stream from the server that failed: {error}");
+                    pending.remove(i);
+                    continue;
+                }
+                Poll::Ready(Err(FrameStreamError::Quic(
+                    StreamErrorIncoming::ConnectionErrorIncoming { connection_error },
+                ))) => {
+                    return Poll::Ready(Err(conn.inner.handle_connection_error(connection_error)))
+                }
+                Poll::Ready(Err(FrameStreamError::Proto(error))) => {
                     InternalConnectionError::got_frame_error(error)
                 }
-                Err(FrameStreamError::UnexpectedEnd) => InternalConnectionError::new(
+                Poll::Ready(Err(FrameStreamError::UnexpectedEnd)) => InternalConnectionError::new(
                     Code::H3_FRAME_ERROR,
                     "received incomplete frame".to_string(),
                 ),
@@ -343,14 +378,14 @@ where
                 //# receipt of a server-initiated bidirectional stream as a connection
                 //# error of type H3_STREAM_CREATION_ERROR unless such an extension has
                 //# been negotiated.
-                Ok(Some(frame)) => InternalConnectionError::new(
+                Poll::Ready(Ok(Some(frame))) => InternalConnectionError::new(
                     Code::H3_STREAM_CREATION_ERROR,
                     format!("server-initiated bidirectional stream starts with {frame:?}"),
                 ),
             };
-            let mut conn = self.conn.lock().unwrap();
-            return Err(conn.inner.handle_connection_error(error));
+            return Poll::Ready(Err(conn.inner.handle_connection_error(error)));
         }
+        Poll::Pending
     }
 
     /// Open a new bidirectional stream
@@ -455,6 +490,7 @@ where
 {
     conn: &'a Mutex<Connection<C, B>>,
     session: &'a Arc<SessionState>,
+    acceptors: &'a Acceptors,
 }
 
 impl<'a, C, B> Future for AcceptUni<'a, C, B>
@@ -465,7 +501,12 @@ where
     type Output = Result<Option<(SessionId, RecvStream<C::RecvStream, B>)>, ConnectionError>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let waker = self.acceptors.waker(cx.waker());
         let mut conn = self.conn.lock().unwrap();
-        session::poll_accept_uni(&mut conn.inner, self.session, cx)
+        session::poll_accept_uni(
+            &mut conn.inner,
+            self.session,
+            &mut Context::from_waker(&waker),
+        )
     }
 }
