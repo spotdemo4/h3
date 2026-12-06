@@ -7,7 +7,7 @@ use std::{
 };
 
 use bytes::{Buf, BytesMut};
-use futures_util::future;
+use futures_util::{future, ready};
 use http::request;
 
 #[cfg(feature = "tracing")]
@@ -20,7 +20,11 @@ use crate::{
         ConnectionError, StreamError,
     },
     frame::FrameStream,
-    proto::{frame::Frame, headers::Header, push::PushId},
+    proto::{
+        frame::{Frame, PayloadLen},
+        headers::Header,
+        push::PushId,
+    },
     qpack,
     quic::{self, StreamId},
     shared_state::{ConnectionState, SharedState},
@@ -395,74 +399,9 @@ where
     /// Maintain the connection state until it is closed
     #[cfg_attr(feature = "tracing", instrument(skip_all, level = "trace"))]
     pub fn poll_close(&mut self, cx: &mut Context<'_>) -> Poll<ConnectionError> {
-        while let Poll::Ready(result) = self.inner.poll_control(cx) {
-            match result {
-                //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
-                //= type=TODO
-                //# When a 0-RTT QUIC connection is being used, the initial value of each
-                //# server setting is the value used in the previous session.  Clients
-                //# SHOULD store the settings the server provided in the HTTP/3
-                //# connection where resumption information was provided, but they MAY
-                //# opt not to store settings in certain cases (e.g., if the session
-                //# ticket is received before the SETTINGS frame).
-
-                //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
-                //= type=TODO
-                //# A client MUST comply
-                //# with stored settings -- or default values if no values are stored --
-                //# when attempting 0-RTT.
-
-                //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
-                //= type=TODO
-                //# Once a server has provided new settings,
-                //# clients MUST comply with those values.
-                Ok(Frame::Settings(_)) => {
-                    #[cfg(feature = "tracing")]
-                    trace!("Got settings");
-                }
-
-                Ok(Frame::Goaway(id)) => {
-                    //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.6
-                    //# The GOAWAY frame is always sent on the control stream.  In the
-                    //# server-to-client direction, it carries a QUIC stream ID for a client-
-                    //# initiated bidirectional stream encoded as a variable-length integer.
-                    //# A client MUST treat receipt of a GOAWAY frame containing a stream ID
-                    //# of any other type as a connection error of type H3_ID_ERROR.
-                    if !StreamId::from(id).is_request() {
-                        return Poll::Ready(self.inner.handle_connection_error(
-                            InternalConnectionError::new(
-                                Code::H3_ID_ERROR,
-                                format!("non-request StreamId in a GoAway frame: {}", id),
-                            ),
-                        ));
-                    }
-                    if let Err(err) = self.inner.process_goaway(&mut self.recv_closing, id) {
-                        return Poll::Ready(err);
-                    }
-
-                    #[cfg(feature = "tracing")]
-                    info!("Server initiated graceful shutdown, last: StreamId({})", id);
-                }
-
-                //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.5
-                //# If a PUSH_PROMISE frame is received on the control stream, the client
-                //# MUST respond with a connection error of type H3_FRAME_UNEXPECTED.
-
-                //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.7
-                //# A client MUST treat the
-                //# receipt of a MAX_PUSH_ID frame as a connection error of type
-                //# H3_FRAME_UNEXPECTED.
-                Ok(frame) => {
-                    return Poll::Ready(self.inner.handle_connection_error(
-                        InternalConnectionError::new(
-                            Code::H3_FRAME_UNEXPECTED,
-                            format!("on client control stream: {:?}", frame),
-                        ),
-                    ));
-                }
-                Err(connection_error) => {
-                    return Poll::Ready(connection_error);
-                }
+        while let Poll::Ready(result) = self.poll_next_control(cx) {
+            if let Err(connection_error) = result {
+                return Poll::Ready(connection_error);
             }
         }
 
@@ -482,5 +421,113 @@ where
         }
 
         Poll::Pending
+    }
+
+    /// Reads the next frame on the control stream and handles it.
+    fn poll_next_control(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Frame<PayloadLen>, ConnectionError>> {
+        let frame = ready!(self.inner.poll_control(cx))?;
+        match &frame {
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
+            //= type=TODO
+            //# When a 0-RTT QUIC connection is being used, the initial value of each
+            //# server setting is the value used in the previous session.  Clients
+            //# SHOULD store the settings the server provided in the HTTP/3
+            //# connection where resumption information was provided, but they MAY
+            //# opt not to store settings in certain cases (e.g., if the session
+            //# ticket is received before the SETTINGS frame).
+
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
+            //= type=TODO
+            //# A client MUST comply
+            //# with stored settings -- or default values if no values are stored --
+            //# when attempting 0-RTT.
+
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
+            //= type=TODO
+            //# Once a server has provided new settings,
+            //# clients MUST comply with those values.
+            Frame::Settings(_) => {
+                #[cfg(feature = "tracing")]
+                trace!("Got settings");
+            }
+
+            &Frame::Goaway(id) => {
+                //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.6
+                //# The GOAWAY frame is always sent on the control stream.  In the
+                //# server-to-client direction, it carries a QUIC stream ID for a client-
+                //# initiated bidirectional stream encoded as a variable-length integer.
+                //# A client MUST treat receipt of a GOAWAY frame containing a stream ID
+                //# of any other type as a connection error of type H3_ID_ERROR.
+                if !StreamId::from(id).is_request() {
+                    return Poll::Ready(Err(self.inner.handle_connection_error(
+                        InternalConnectionError::new(
+                            Code::H3_ID_ERROR,
+                            format!("non-request StreamId in a GoAway frame: {}", id),
+                        ),
+                    )));
+                }
+                self.inner.process_goaway(&mut self.recv_closing, id)?;
+
+                #[cfg(feature = "tracing")]
+                info!("Server initiated graceful shutdown, last: StreamId({})", id);
+            }
+
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.5
+            //# If a PUSH_PROMISE frame is received on the control stream, the client
+            //# MUST respond with a connection error of type H3_FRAME_UNEXPECTED.
+
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.7
+            //# A client MUST treat the
+            //# receipt of a MAX_PUSH_ID frame as a connection error of type
+            //# H3_FRAME_UNEXPECTED.
+            frame => {
+                return Poll::Ready(Err(self.inner.handle_connection_error(
+                    InternalConnectionError::new(
+                        Code::H3_FRAME_UNEXPECTED,
+                        format!("on client control stream: {:?}", frame),
+                    ),
+                )));
+            }
+        }
+        Poll::Ready(Ok(frame))
+    }
+}
+
+#[cfg(feature = "i-implement-a-third-party-backend-and-opt-into-breaking-changes")]
+/// Impls for extension implementation which are not stable
+impl<C, B> Connection<C, B>
+where
+    C: quic::Connection<B>,
+    B: Buf,
+{
+    /// Polls the Connection until the peer's SETTINGS frame has been received.
+    ///
+    /// Extensions negotiated through SETTINGS, such as WebTransport, need to wait for it before
+    /// sending a request that uses them.
+    pub fn poll_peer_settings(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), ConnectionError>> {
+        while self.inner.shared.peer_settings().is_none() {
+            ready!(self.poll_next_control(cx))?;
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    /// Maintains the connection like [`Connection::poll_close`], and accepts a server-initiated
+    /// bidirectional stream, which extensions such as WebTransport allow.
+    ///
+    /// Fails if a connection error occurs.
+    pub fn poll_accept_bidi(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<C::BidiStream, ConnectionError>> {
+        while let Poll::Ready(result) = self.poll_next_control(cx) {
+            result?;
+        }
+        self.inner.poll_accept_bi(cx)
     }
 }

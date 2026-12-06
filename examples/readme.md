@@ -49,6 +49,19 @@ Then run chromium and force it to use Quic.
 
 Now you can navigate to files in the `root` folder for example `https://localhost:4433/index.html`.
 
+## WebTransport
+[`webtransport_server.rs`](webtransport_server.rs) echoes datagrams and streams, and
+[`webtransport_client.rs`](webtransport_client.rs) exercises each of them against it before closing
+the session. Generate a CA and a certificate for localhost, then start the server and the client:
+
+```bash
+> ci/webtransport-interop/gen-certs.sh /tmp/wt-certs
+> cargo run --example webtransport_server -- --listen=[::]:4433 --cert=/tmp/wt-certs/leaf.der --key=/tmp/wt-certs/key.der
+> cargo run --example webtransport_client -- --ca=/tmp/wt-certs/ca.pem https://localhost:4433/
+```
+
+Both take `--drafts` to limit the WebTransport drafts they advertise, for example `--drafts=02`.
+
 ## Debugging
 The example [example client](client.rs) can generate a `SSLKEYLOGFILE` to see the traffic unencrypted in tools like Wireshark.  
 To set this up just set the `SSLKEYLOGFILE` environment variable to a file path and follow this [tutorial](https://wiki.wireshark.org/TLS#using-the-pre-master-secret).
