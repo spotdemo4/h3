@@ -69,6 +69,12 @@ impl<S, B> RequestStream<S, B> {
     pub fn disable_grease(&mut self) {
         self.inner.disable_grease();
     }
+
+    /// The underlying stream, for extensions that drive it themselves
+    #[cfg(feature = "i-implement-a-third-party-backend-and-opt-into-breaking-changes")]
+    pub fn inner_mut(&mut self) -> &mut crate::connection::RequestStream<S, B> {
+        &mut self.inner
+    }
 }
 
 impl<S, B> RequestStream<S, B>

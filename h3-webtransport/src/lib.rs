@@ -6,8 +6,11 @@
 #![deny(missing_docs)]
 
 mod capsule;
+/// Client side WebTransport session support
+pub mod client;
 /// Server side WebTransport session support
 pub mod server;
+mod session;
 mod state;
 /// Webtransport stream types
 pub mod stream;

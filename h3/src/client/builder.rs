@@ -129,8 +129,8 @@ impl Builder {
 
     /// Indicates to the server that WebTransport is supported.
     ///
-    /// This only advertises WebTransport in the client's SETTINGS, for use by WebTransport client
-    /// implementations; h3 itself does not implement a WebTransport client.
+    /// This only advertises WebTransport in the client's SETTINGS. Establish a session with
+    /// `h3_webtransport::client::WebTransportSession::connect`.
     pub fn enable_webtransport(&mut self, value: bool) -> &mut Self {
         self.config.settings.enable_webtransport = value;
         self

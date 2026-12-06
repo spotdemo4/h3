@@ -86,6 +86,22 @@ impl<S, B> ConnectionState for RequestStream<S, B> {
 
 impl<S, B> CloseStream for RequestStream<S, B> {}
 
+#[cfg(feature = "i-implement-a-third-party-backend-and-opt-into-breaking-changes")]
+impl<S, B> RequestStream<S, B> {
+    /// Stops [`RequestStream::finish`] from sending a grease frame on this stream.
+    ///
+    /// For extensions that exchange their own data on the stream, such as WebTransport, where
+    /// some peers mishandle frames of unknown types.
+    pub fn disable_grease(&mut self) {
+        self.inner.disable_grease();
+    }
+
+    /// The underlying stream, for extensions that drive it themselves
+    pub fn inner_mut(&mut self) -> &mut connection::RequestStream<S, B> {
+        &mut self.inner
+    }
+}
+
 impl<S, B> RequestStream<S, B>
 where
     S: quic::RecvStream,
