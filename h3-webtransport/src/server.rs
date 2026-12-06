@@ -27,7 +27,7 @@ use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use h3::webtransport::SessionId;
 
 use crate::{
-    session::{self, ConnectStream},
+    session::{self, Acceptors, ConnectStream},
     state::SessionState,
     stream::{BidiStream, RecvStream},
 };
@@ -91,6 +91,8 @@ where
     server_conn: Mutex<Connection<C, B>>,
     connect_stream_id: StreamId,
     connect: ConnectStream<ConnectSendStream<C, B>, ConnectRecvStream<C, B>>,
+    /// Tasks accepting streams from the client
+    acceptors: Acceptors,
     opener: Mutex<C::OpenStreams>,
     /// The negotiated wire format
     draft: WebTransportDraft,
@@ -248,6 +250,7 @@ where
             server_conn: Mutex::new(conn),
             connect_stream_id,
             connect: ConnectStream::new(send, recv),
+            acceptors: Acceptors::default(),
             draft,
             shared,
         }))
@@ -273,6 +276,7 @@ where
         AcceptUni {
             conn: &self.server_conn,
             session: self.connect.state(),
+            acceptors: &self.acceptors,
         }
     }
 
@@ -282,8 +286,9 @@ where
     /// WebTransport bidirectional stream or an HTTP/3 request.
     pub async fn accept_bi(&self) -> Result<Option<BiStreamResolver<C, B>>, ConnectionError> {
         let stream = poll_fn(|cx| {
+            let waker = self.acceptors.waker(cx.waker());
             let mut conn = self.server_conn.lock().unwrap();
-            conn.poll_accept_request_stream(cx)
+            conn.poll_accept_request_stream(&mut Context::from_waker(&waker))
         })
         .await?;
 
@@ -462,6 +467,7 @@ where
 {
     conn: &'a Mutex<Connection<C, B>>,
     session: &'a Arc<SessionState>,
+    acceptors: &'a Acceptors,
 }
 
 impl<'a, C, B> Future for AcceptUni<'a, C, B>
@@ -472,7 +478,12 @@ where
     type Output = Result<Option<(SessionId, RecvStream<C::RecvStream, B>)>, ConnectionError>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let waker = self.acceptors.waker(cx.waker());
         let mut conn = self.conn.lock().unwrap();
-        session::poll_accept_uni(&mut conn.inner, self.session, cx)
+        session::poll_accept_uni(
+            &mut conn.inner,
+            self.session,
+            &mut Context::from_waker(&waker),
+        )
     }
 }

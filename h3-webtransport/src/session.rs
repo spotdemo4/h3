@@ -3,7 +3,7 @@
 use std::{
     pin::Pin,
     sync::{Arc, Mutex},
-    task::{Context, Poll},
+    task::{Context, Poll, Waker},
 };
 
 use bytes::{Buf, Bytes};
@@ -20,7 +20,7 @@ use pin_project_lite::pin_project;
 
 use crate::{
     capsule::{self, Capsule, CapsuleReader},
-    state::{CloseInfo, SessionError, SessionState},
+    state::{CloseInfo, SessionError, SessionState, WakerSet},
     stream::{BidiStream, RecvStream, SendStream},
 };
 
@@ -304,13 +304,32 @@ where
     }
 }
 
+/// Wakes every task that accepts streams from the peer whenever the connection has news.
+///
+/// h3-quinn keeps a single waker for incoming streams, and both accepting unidirectional and
+/// bidirectional streams poll for them, so with a waker per task only the last task to poll would
+/// be woken. A stream it buffers for another task would then wait until something else woke that
+/// task. Instead, the connection is always polled with a waker that wakes them all.
+#[derive(Default)]
+pub(crate) struct Acceptors(Arc<WakerSet>);
+
+impl Acceptors {
+    /// Registers `waker` and returns the waker to poll the connection with
+    pub(crate) fn waker(&self, waker: &Waker) -> Waker {
+        self.0.register(waker);
+        Waker::from(self.0.clone())
+    }
+}
+
 /// A unidirectional stream that the peer opened, and the session it belongs to
 pub(crate) type AcceptedUni<C, B> = Option<(
     SessionId,
     RecvStream<<C as quic::Connection<B>>::RecvStream, B>,
 )>;
 
-/// Accepts a unidirectional stream that the peer opened for a WebTransport session
+/// Accepts a unidirectional stream that the peer opened for a WebTransport session.
+///
+/// Poll it with the waker from [`Acceptors::waker`].
 pub(crate) fn poll_accept_uni<C, B>(
     conn: &mut ConnectionInner<C, B>,
     session: &Arc<SessionState>,
@@ -322,16 +341,16 @@ where
 {
     conn.poll_accept_recv(cx)?;
 
-    // Get the currently available streams
-    let streams = conn.accepted_streams_mut();
-    if let Some((id, stream)) = streams.wt_uni_streams.pop() {
-        return Poll::Ready(Ok(Some((
-            id,
-            RecvStream::with_session(stream, session.clone()),
-        ))));
+    // Hand out the oldest buffered stream first
+    let streams = &mut conn.accepted_streams_mut().wt_uni_streams;
+    if streams.is_empty() {
+        return Poll::Pending;
     }
-
-    Poll::Pending
+    let (id, stream) = streams.remove(0);
+    Poll::Ready(Ok(Some((
+        id,
+        RecvStream::with_session(stream, session.clone()),
+    ))))
 }
 
 /// Streams are opened, but the initial webtransport header has not been sent

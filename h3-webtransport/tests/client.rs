@@ -4,8 +4,8 @@ mod common;
 
 use std::{sync::Arc, time::Duration};
 
-use bytes::Bytes;
-use common::{endpoints, server_h3};
+use bytes::{Bytes, BytesMut};
+use common::{endpoints, server_h3, write_var};
 use h3::{
     error::StreamError,
     ext::{Protocol, WebTransportDraft},
@@ -31,6 +31,8 @@ struct Pair {
     /// The CONNECT request as the server received it
     request: http::Request<()>,
     client: Arc<ClientSession>,
+    /// The server's QUIC connection, to open streams that h3-webtransport would not
+    server_conn: quinn::Connection,
     // Keep the client alive
     _client: quinn::Endpoint,
 }
@@ -95,6 +97,7 @@ async fn connect_with(
     let server_drafts = server_drafts.to_vec();
     let (tx, rx) = tokio::sync::oneshot::channel();
     let (connected, endpoint) = connect_to(client_drafts, request_headers, |conn| async move {
+        let quic_conn = conn.clone();
         let mut conn = server_h3(conn, server_drafts).await;
         let (request, stream) = conn
             .accept()
@@ -111,18 +114,19 @@ async fn connect_with(
         else {
             panic!("not a WebTransport request");
         };
-        let _ = tx.send((session, request));
+        let _ = tx.send((session, request, quic_conn));
     })
     .await;
 
     let Connected::Session(client) = connected.unwrap() else {
         panic!("the server rejected the session");
     };
-    let (server, request) = timeout(TIMEOUT, rx).await.unwrap().unwrap();
+    let (server, request, server_conn) = timeout(TIMEOUT, rx).await.unwrap().unwrap();
     Pair {
         server: Arc::new(server),
         request,
         client: Arc::new(client),
+        server_conn,
         _client: endpoint,
     }
 }
@@ -446,4 +450,151 @@ async fn no_common_draft() {
 
     let err = connected.err().expect("connecting should fail");
     assert!(err.to_string().contains("no webtransport draft"), "{err:?}");
+}
+
+/// Opens a WebTransport bidirectional stream from the server with raw QUIC, sending only the first
+/// `sent` bytes of its header.
+async fn open_raw_bi(pair: &Pair, sent: usize) -> (quinn::SendStream, Bytes) {
+    let mut header = BytesMut::new();
+    // WEBTRANSPORT_STREAM, then the session ID
+    write_var(&mut header, 0x41);
+    write_var(&mut header, u64::from(pair.client_session_id()));
+    let header = header.freeze();
+    let (mut send, _recv) = pair.server_conn.open_bi().await.unwrap();
+    send.write_all(&header[..sent]).await.unwrap();
+    (send, header.slice(sent..))
+}
+
+impl Pair {
+    fn client_session_id(&self) -> u32 {
+        // The session is on the first bidirectional stream the client opened.
+        0
+    }
+}
+
+#[tokio::test]
+async fn accept_bi_is_cancel_safe() {
+    let pair = connect().await;
+    // The stream reaches the client, but its header is incomplete.
+    let (mut send, rest) = open_raw_bi(&pair, 1).await;
+    assert!(
+        timeout(Duration::from_millis(200), pair.client.accept_bi())
+            .await
+            .is_err(),
+        "the header is incomplete"
+    );
+
+    // Cancelling accept_bi above must not lose the stream.
+    send.write_all(&rest).await.unwrap();
+    send.write_all(b"after cancel").await.unwrap();
+    send.finish().unwrap();
+    let (_, mut stream) = timeout(TIMEOUT, pair.client.accept_bi())
+        .await
+        .expect("the stream was lost")
+        .unwrap()
+        .unwrap();
+    let mut data = Vec::new();
+    stream.read_to_end(&mut data).await.unwrap();
+    assert_eq!(data, b"after cancel");
+}
+
+#[tokio::test]
+async fn slow_stream_does_not_hold_up_others() {
+    let pair = connect().await;
+    let (_slow, _) = open_raw_bi(&pair, 1).await;
+    let client = pair.client.clone();
+    let accept = tokio::spawn(async move { client.accept_bi().await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let session_id = pair.server.session_id();
+    let mut fast = pair.server.open_bi(session_id).await.unwrap();
+    fast.write_all(b"fast").await.unwrap();
+    fast.shutdown().await.unwrap();
+
+    let (_, mut stream) = timeout(TIMEOUT, accept)
+        .await
+        .expect("held up by the slow stream")
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let mut data = Vec::new();
+    stream.read_to_end(&mut data).await.unwrap();
+    assert_eq!(data, b"fast");
+}
+
+#[tokio::test]
+async fn client_accept_uni_while_another_task_accepts_bi() {
+    let pair = connect().await;
+    let client = pair.client.clone();
+    let uni = tokio::spawn(async move { client.accept_uni().await.map(|_| ()) });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Polled last, so h3-quinn's waker for incoming streams is this task's.
+    let client = pair.client.clone();
+    let _bi = tokio::spawn(async move { client.accept_bi().await.map(|_| ()) });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let mut send = pair
+        .server
+        .open_uni(pair.server.session_id())
+        .await
+        .unwrap();
+    send.write_all(b"one way").await.unwrap();
+    send.shutdown().await.unwrap();
+    timeout(TIMEOUT, uni)
+        .await
+        .expect("accept_uni was never woken")
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn server_accept_uni_while_another_task_accepts_bi() {
+    let pair = connect().await;
+    let server = pair.server.clone();
+    let uni = tokio::spawn(async move { server.accept_uni().await.map(|_| ()) });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let server = pair.server.clone();
+    let _bi = tokio::spawn(async move { server.accept_bi().await.map(|_| ()) });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let mut send = pair
+        .client
+        .open_uni(pair.client.session_id())
+        .await
+        .unwrap();
+    send.write_all(b"one way").await.unwrap();
+    send.shutdown().await.unwrap();
+    timeout(TIMEOUT, uni)
+        .await
+        .expect("accept_uni was never woken")
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn uni_streams_are_accepted_in_order() {
+    let pair = connect().await;
+    let session_id = pair.server.session_id();
+    for message in [b"first", b"secnd"] {
+        let mut send = pair.server.open_uni(session_id).await.unwrap();
+        send.write_all(message).await.unwrap();
+        send.shutdown().await.unwrap();
+    }
+    // Let both arrive and be buffered before accepting either.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let client = pair.client.clone();
+    let bi = tokio::spawn(async move { client.accept_bi().await.map(|_| ()) });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    bi.abort();
+
+    for expected in [b"first", b"secnd"] {
+        let (_, mut recv) = timeout(TIMEOUT, pair.client.accept_uni())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let mut data = Vec::new();
+        recv.read_to_end(&mut data).await.unwrap();
+        assert_eq!(&data, expected);
+    }
 }
