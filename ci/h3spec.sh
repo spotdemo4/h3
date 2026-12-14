@@ -16,8 +16,13 @@ SERVER_PID=$!
 
 sleep 1s
 
-# Run the test 
+# Run the test
+# The "KeyUpdate in 1-RTT" test is skipped because since rustls 0.23.49 the server
+# prefers P-384 over the X25519 key share h3spec sends, so the handshake needs a
+# HelloRetryRequest, and that test fails after one. It checks rustls, not h3:
+# https://github.com/rustls/rustls/releases/tag/v/0.23.49
 ./h3spec-linux-x86_64 localhost 4433 -n \
+    --skip "/QUIC servers/MUST send unexpected_message TLS alert if KeyUpdate in 1-RTT is received [TLS 6]/" \
     --skip "/QUIC servers/MUST send missing_extension TLS alert if the quic_transport_parameters extension does not included [TLS 8.2]/" \
     --skip "/HTTP/3 servers/MUST send H3_FRAME_UNEXPECTED if CANCEL_PUSH is received in a request stream [HTTP/3 7.2.5]/" \
     --skip "/HTTP/3 servers/MUST send QPACK_ENCODER_STREAM_ERROR if a new dynamic table capacity value exceeds the limit [QPACK 4.1.3]/" \
