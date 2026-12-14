@@ -27,12 +27,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The runner has no Rust of its own and deletes its user's home before each job, so cargo
+      # and rustc come from Nix, whose store it keeps between jobs. They link with macOS's cc.
+      - name: Install Rust
+        run: |
+          paths=$(nix build --no-link --print-out-paths nixpkgs#cargo nixpkgs#rustc)
+          for path in $paths; do
+            echo "$path/bin" >>"$GITHUB_PATH"
+          done
+
       - name: Show versions
         run: |
           sw_vers
           echo "Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString)"
           safaridriver --version
           cargo --version
+          rustc --version
 
       - name: Enable safaridriver
         run: sudo -n safaridriver --enable
