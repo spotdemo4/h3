@@ -80,7 +80,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         error!("failed to parse trust anchor: {}", e);
     }
 
-    let mut tls_config = rustls::ClientConfig::builder()
+    // rustls deprecated its ring provider for lacking post-quantum key exchange, but
+    // the examples keep using ring like the rest of the workspace.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut tls_config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
 
