@@ -1,5 +1,6 @@
-# h3 (WebTransport fork)
+# h3 (fork)
 
+[![upstream](https://img.shields.io/endpoint?url=https%3A%2F%2Ftrev.zip%2Fforks%2F.profile%2Fraw%2Fbranch%2Fstatus%2Fh3.json)](https://trev.zip/forks/.profile/src/branch/status/h3.md)
 [![CI](https://github.com/spotdemo4/h3/actions/workflows/CI.yml/badge.svg?branch=master)](https://github.com/spotdemo4/h3/actions/workflows/CI.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![trev-h3](https://img.shields.io/crates/v/trev-h3.svg?label=trev-h3)](https://crates.io/crates/trev-h3)
@@ -26,17 +27,18 @@
 [![draft-16](https://img.shields.io/badge/draft--16-2ea44f)](https://datatracker.ietf.org/doc/html/draft-ietf-webtrans-http3-16)
 [![draft-17](https://img.shields.io/badge/draft--17-2ea44f)](https://datatracker.ietf.org/doc/html/draft-ietf-webtrans-http3-17)
 
-This is a fork of [hyperium/h3](https://github.com/hyperium/h3) that makes `h3-webtransport` work with the WebTransport implementations in Chrome, Firefox and Safari, and with clients of newer drafts of [WebTransport over HTTP/3](https://datatracker.ietf.org/doc/draft-ietf-webtrans-http3/). The browser badges show the latest results of interop tests that run against each browser on every push to `master`. The draft badges list the drafts a server built on this fork can negotiate.
+> [!NOTE]
+> This is a fork of [hyperium/h3](https://github.com/hyperium/h3) that makes `h3-webtransport` work with the WebTransport implementations in Chrome, Firefox and Safari, and with clients of newer drafts of [WebTransport over HTTP/3](https://datatracker.ietf.org/doc/draft-ietf-webtrans-http3/). Upstream's own README follows below the line.
+
+## Changes
 
 The changes are meant to go upstream. They address [hyperium/h3#347](https://github.com/hyperium/h3/issues/347) (Safari cannot establish a session), [hyperium/h3#349](https://github.com/hyperium/h3/issues/349) (no API to close a session), [hyperium/h3#350](https://github.com/hyperium/h3/issues/350) (no way to notice STOP_SENDING without writing), [hyperium/h3#352](https://github.com/hyperium/h3/issues/352) (no way to notice RESET_STREAM without reading), [hyperium/h3#353](https://github.com/hyperium/h3/issues/353) (`AsyncWrite` reports every stream error as `io::ErrorKind::Other`), [hyperium/h3#354](https://github.com/hyperium/h3/issues/354) (an invalid CONNECT gets a 400 but still returns a session), [hyperium/h3#355](https://github.com/hyperium/h3/issues/355) (`max_webtransport_sessions` is advertised but not enforced), and [hyperium/h3#376](https://github.com/hyperium/h3/issues/376) (a unidirectional stream is not accepted until more data follows its header).
-
-## What this fork adds
 
 - **Draft negotiation.** A server advertises every supported draft and uses the latest one the client also supports. Choose the drafts with `Builder::webtransport_drafts`; `WebTransportSession::draft()` returns the one in use.
 - **Session close and drain.** `WebTransportSession::close(code, reason)`, `drain()`, `closed()` and `draining()` send and receive the `WT_CLOSE_SESSION` and `WT_DRAIN_SESSION` capsules. When a session ends, its streams are reset with `WT_SESSION_GONE`.
 - **WebTransport client.** `h3_webtransport::client::WebTransportSession::connect` takes over an `h3::client` connection, waits for the server's SETTINGS, negotiates the latest common draft and sends the CONNECT request with the matching upgrade token. It has the same streams, datagrams, close and drain as the server session, and `response()` returns the server's response, for example to read `wt-protocol`. A response other than `2xx` comes back as `Connected::Rejected` with the connection.
 - **Response headers.** `WebTransportSession::accept` takes a `HeaderMap` to add to the response, such as `wt-protocol` to pick one of the protocols the client offered in `wt-available-protocols` ([hyperium/h3#375](https://github.com/hyperium/h3/pull/375)).
-- **STOP_SENDING notification.** `RequestStream::stopped()` on the client and server, and `stopped()` on WebTransport send and bidirectional streams, resolve when the peer sends STOP_SENDING. No write needs to be pending, so a server can `select!` on it while it waits to produce a response and cancel the work as soon as the client loses interest. QUIC backends implement the new `quic::SendStream::poll_stopped`; `h3-quinn` does.
+- **STOP_SENDING notification.** `RequestStream::stopped()` on the client and server, and `stopped()` on WebTransport send and bidirectional streams, resolve when the peer sends STOP_SENDING. No write needs to be pending, so a server can `select!` on it while it waits to produce a response and cancel the work as soon as the client loses interest. QUIC backends implement the new `quic::SendStream::poll_stopped`; `h3-quinn` does ([hyperium/h3#404](https://github.com/hyperium/h3/pull/404)).
 - **RESET_STREAM notification.** `RequestStream::received_reset()` on the client and server, and `received_reset()` on WebTransport receive and bidirectional streams, resolve when the peer resets the stream. No read needs to be pending, so a server that stops reading a request body because the application is not ready for more can `select!` on it and cancel the work as soon as the client abandons the request. QUIC backends implement the new `quic::RecvStream::poll_received_reset`; `h3-quinn` does. With `h3-quinn`, it stays pending while Quinn holds data for the stream that has not been read yet, even if the peer resets it: Quinn 0.11.12's own `received_reset` leaves a stale waker behind when the stream has arrived in full, so `h3-quinn` avoids it until a release includes the fix ([quinn-rs/quinn@cdd7940](https://github.com/quinn-rs/quinn/commit/cdd79406522da30fbf01fdbbe305451dd6741cf0)). A reset discards the unread data, so the next read fails with it at once; `select!` on `received_reset()` together with whatever lets the application read again.
 - **Fixes:**
   - `WebTransportSession::accept` waits for the client's SETTINGS instead of failing when the CONNECT request arrives first.
@@ -47,6 +49,23 @@ The changes are meant to go upstream. They address [hyperium/h3#347](https://git
   - A unidirectional stream is accepted as soon as its header arrives. If the session ID or push ID came in the same read as the stream type, `accept_uni` used to wait for more data, and a stream with only a header and FIN was dropped.
   - `AsyncRead` and `AsyncWrite` on streams report a reset or stopped stream as `ConnectionReset`, a timeout as `TimedOut`, and a closed connection as `ConnectionAborted`, instead of every error as `Other`. The `StreamErrorIncoming` with the error code is still the inner error.
 - **Browser interop tests** ([`ci/webtransport-interop`](ci/webtransport-interop)) run `examples/webtransport_server.rs` against Chrome and Firefox on GitHub's Linux runners, and against Safari 27 on a self-hosted macOS runner of the [trev.zip/forks/h3](https://trev.zip/forks/h3) mirror. They cover streams in both directions, datagrams, drain, and closing from either side.
+
+The browser badges at the top show the latest results of these tests, which run on every push to `master`. The draft badges list the drafts a server built on this fork can negotiate.
+
+## Using it
+
+The fork is published to crates.io as [`trev-h3`](https://crates.io/crates/trev-h3), [`trev-h3-quinn`](https://crates.io/crates/trev-h3-quinn), [`trev-h3-webtransport`](https://crates.io/crates/trev-h3-webtransport) and [`trev-h3-datagram`](https://crates.io/crates/trev-h3-datagram). Their library names are unchanged, so code keeps using `h3::`, `h3_quinn::` and so on, and renaming the dependencies keeps feature names like `h3/tracing` working too:
+
+```toml
+[dependencies]
+h3 = { package = "trev-h3", version = "0.3" }
+h3-quinn = { package = "trev-h3-quinn", version = "0.3", features = ["datagram"] }
+h3-webtransport = { package = "trev-h3-webtransport", version = "0.3" }
+```
+
+All four crates share one version, and h3's API is still 0.x, so a minor version can break the API. To use the latest `master` instead, replace `version = "0.3"` with `git = "https://github.com/spotdemo4/h3"`.
+
+See [`examples/webtransport_server.rs`](examples/webtransport_server.rs) for a complete server. [`examples/webtransport_client.rs`](examples/webtransport_client.rs) is a client for it; [`examples/readme.md`](examples/readme.md#webtransport) shows how to run them together.
 
 ## WebTransport drafts
 
@@ -75,29 +94,18 @@ Safari 26 offers drafts 07 and 13 but only connects if the server advertises dra
 - Chrome has no `WebTransport.draining`, and Firefox ignores `WT_DRAIN_SESSION`, so only Safari tells the page about a drain.
 - Firefox closes the QUIC connection right after a session closes. Await `WebTransportSession::closed()` to learn how the session ended.
 
-## Using the fork
+## Maintenance
 
-The fork is published to crates.io as [`trev-h3`](https://crates.io/crates/trev-h3), [`trev-h3-quinn`](https://crates.io/crates/trev-h3-quinn), [`trev-h3-webtransport`](https://crates.io/crates/trev-h3-webtransport) and [`trev-h3-datagram`](https://crates.io/crates/trev-h3-datagram). Their library names are unchanged, so code keeps using `h3::`, `h3_quinn::` and so on, and renaming the dependencies keeps feature names like `h3/tracing` working too:
-
-```toml
-[dependencies]
-h3 = { package = "trev-h3", version = "0.3" }
-h3-quinn = { package = "trev-h3-quinn", version = "0.3", features = ["datagram"] }
-h3-webtransport = { package = "trev-h3-webtransport", version = "0.3" }
-```
-
-All four crates share one version, and h3's API is still 0.x, so a minor version can break the API. To use the latest `master` instead, replace `version = "0.3"` with `git = "https://github.com/spotdemo4/h3"`.
-
-See [`examples/webtransport_server.rs`](examples/webtransport_server.rs) for a complete server. [`examples/webtransport_client.rs`](examples/webtransport_client.rs) is a client for it; [`examples/readme.md`](examples/readme.md#webtransport) shows how to run them together.
+- `master` is upstream's `master` with the fork's commits on top. It is rebased onto upstream when upstream moves.
+- A release is a `v<version>` tag, whose version must be the one in the workspace `Cargo.toml`, which all four crates share. The tag's workflow ([`.github/workflows/publish.yml`](.github/workflows/publish.yml)) publishes the crates to crates.io.
 
 ---
 
-The rest of this README is from upstream.
-
-## h3
+# h3
 
 An async HTTP/3 implementation.
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/hyperium/h3/workflows/CI/badge.svg)](https://github.com/hyperium/h3/actions?query=workflow%3ACI)
 [![Discord chat](https://img.shields.io/discord/500028886025895936.svg?logo=discord)](https://discord.gg/q5mVhMD)
 
@@ -106,7 +114,7 @@ This crate provides an [HTTP/3][spec] implementation that is generic over a prov
 [spec]: https://www.rfc-editor.org/rfc/rfc9114
 [design]: docs/PROPOSAL.md
 
-### Status
+## Status
 
 The `h3` crate is still very experimental. While the client and servers do work, there may still be bugs. And the API could change as we continue to explore. That said, we eagerly welcome contributions, trying it out in test environments, and using at your own risk.
 
@@ -114,7 +122,7 @@ The eventual goal is to use `h3` as an internal dependency of [hyper][].
 
 [hyper]: https://hyper.rs
 
-#### Duvet
+### Duvet
 This crate uses the [duvet crate][] to check compliance of the [spec][].  
 The generated [report][] displays the current status of the requirements of the spec.  
 
@@ -125,7 +133,7 @@ Get more information about this tool in the [contributing][] document.
 [report]: https://hyper.rs/h3/ci/compliance/report.html#/
 [contributing]: CONTRIBUTING.md
 
-### Features
+## Features
 
 * HTTP/3 client and server implementation
 * Async only API
@@ -138,27 +146,27 @@ Get more information about this tool in the [contributing][] document.
   and [MsQuic](https://github.com/microsoft/msquic)
   ([h3-msquic-async](https://github.com/masa-koz/msquic-async-rs/tree/main/h3-msquic-async))
 
-### Overview
+## Overview
 
 * **h3** HTTP/3 implementation
 * **h3-quinn** QUIC transport implementation based on [Quinn](https://github.com/quinn-rs/quinn/)
 
-### Getting Started
+## Getting Started
 
 The [examples](./examples) directory can help get started in two ways:
 
 - There are ready-to-use `client` and `server` binaries to interact with _other_ HTTP/3 peers. Check the README in that directory.
 - The source code of those examples can help teach how to use `h3` as either a client or a server.
 
-#### Server
+### Server
 
 You can find a full server example in [`examples/server.rs`](./examples/server.rs)
 
-#### Client
+### Client
 
 You can find a full client example in [`examples/client.rs`](./examples/client.rs)
 
-### QUIC Generic
+## QUIC Generic
 
 As mentioned, the goal of this library is to be generic over a QUIC implementation. To that effect, integrations with QUIC libraries exist:
 
@@ -166,11 +174,11 @@ As mentioned, the goal of this library is to be generic over a QUIC implementati
 - [`s2n-quic-h3`](https://github.com/aws/s2n-quic/tree/main/quic/s2n-quic-h3)
 - [`h3-msquic-async`](https://github.com/masa-koz/msquic-async-rs/tree/main/h3-msquic-async)
 
-### Interoperability
+## Interoperability
 
 This crate as well as the quic implementations are tested ([quinn](https://github.com/quinn-rs/quinn-interop), [s2n-quic](https://github.com/aws/s2n-quic/tree/main/scripts/interop), [MsQuic](https://github.com/microsoft/msquic/tree/main/src/tools/interop)) for interoperability and performance in the [quic-interop-runner](https://github.com/marten-seemann/quic-interop-runner).
 You can see the results at (https://interop.seemann.io/).
 
-### License
+## License
 
 h3 is provided under the MIT license. See [LICENSE](LICENSE).
