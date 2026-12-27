@@ -13,10 +13,12 @@ use h3_datagram::quic_traits::{
 
 use h3_datagram::ConnectionErrorIncoming;
 
+use super::{
+    convert_connection_error,
+    quinn::{self, ReadDatagram, SendDatagramError},
+    BoxStreamSync, Connection,
+};
 use bytes::{Buf, Bytes};
-use quinn::{ReadDatagram, SendDatagramError};
-
-use crate::{convert_connection_error, BoxStreamSync, Connection};
 
 /// A Struct which allows to send datagrams over a QUIC connection.
 pub struct SendDatagramHandler {

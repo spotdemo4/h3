@@ -1,11 +1,9 @@
 //! Closing and draining WebTransport sessions.
 
-mod common;
-
 use std::time::Duration;
 
+use super::common::{close_capsule, drain_capsule, read_to_end, setup};
 use bytes::Bytes;
-use common::{close_capsule, drain_capsule, read_to_end, setup};
 use h3::error::{Code, StreamError};
 use h3_webtransport::{
     server::{CloseInfo, SessionError},

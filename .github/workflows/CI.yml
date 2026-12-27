@@ -10,6 +10,7 @@ env:
   toolchain_style: stable
   toolchain_msrv: 1.74.1
   toolchain_h3_quinn_msrv: 1.74.1
+  toolchain_trev_quinn_msrv: 1.88.0
   toolchain_doc: nightly-2025-04-02
   toolchain_lint: stable
   toolchain_fuzz: nightly-2025-04-02
@@ -86,6 +87,15 @@ jobs:
         env:
           CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
       - run: cargo check --locked -p trev-h3-quinn
+      # The trev-quinn feature needs a newer Rust than the rest of the crate
+      - name: Install Rust ${{ env.toolchain_trev_quinn_msrv }}
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: ${{ env.toolchain_trev_quinn_msrv }}
+      - run: cargo +${{ env.toolchain_trev_quinn_msrv }} check --locked -p trev-h3-quinn --no-default-features --features trev-quinn
+        env:
+          # The default, -D warnings, would fail on an unused method in h3 that 1.74.1 doesn't notice
+          RUSTFLAGS: ""
 
   test:
     name: Test ${{ matrix.toolchain }} ${{ matrix.os }} ${{ matrix.target }}

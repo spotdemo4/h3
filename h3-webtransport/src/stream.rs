@@ -26,16 +26,25 @@ use crate::state::{SessionState, WT_SESSION_GONE};
 // are woken when the session terminates.
 struct SessionGuard<S, B> {
     session: Option<Arc<SessionState>>,
-    /// Resets the send side and/or stops the receive side, depending on the stream type
-    abort: fn(&mut BufRecvStream<S, B>),
+    /// Resets the send side and/or stops the receive side, depending on the stream type. The
+    /// second argument is `header_len`.
+    abort: fn(&mut BufRecvStream<S, B>, u64),
+    /// Size of the WebTransport header at the start of the send side, which resets still deliver.
+    /// Only the endpoint that opens a stream sends one.
+    header_len: u64,
     aborted: bool,
 }
 
 impl<S, B> SessionGuard<S, B> {
-    fn new(session: Option<Arc<SessionState>>, abort: fn(&mut BufRecvStream<S, B>)) -> Self {
+    fn new(
+        session: Option<Arc<SessionState>>,
+        abort: fn(&mut BufRecvStream<S, B>, u64),
+        header_len: u64,
+    ) -> Self {
         Self {
             session,
             abort,
+            header_len,
             aborted: false,
         }
     }
@@ -46,7 +55,7 @@ impl<S, B> SessionGuard<S, B> {
             Some(session) if session.is_terminated() => {
                 if !self.aborted {
                     self.aborted = true;
-                    (self.abort)(stream);
+                    (self.abort)(stream, self.header_len);
                 }
                 true
             }
@@ -81,10 +90,11 @@ impl<S, B> SessionGuard<S, B> {
     }
 
     /// The guard of one half of a split bidirectional stream
-    fn half<T>(&self, abort: fn(&mut BufRecvStream<T, B>)) -> SessionGuard<T, B> {
+    fn half<T>(&self, abort: fn(&mut BufRecvStream<T, B>, u64)) -> SessionGuard<T, B> {
         SessionGuard {
             session: self.session.clone(),
             abort,
+            header_len: self.header_len,
             aborted: self.aborted,
         }
     }
@@ -100,18 +110,24 @@ fn session_gone_io() -> std::io::Error {
     session_gone().into()
 }
 
-fn reset<S: quic::SendStream<B>, B: Buf>(stream: &mut BufRecvStream<S, B>) {
-    stream.reset(WT_SESSION_GONE);
+//= https://datatracker.ietf.org/doc/html/draft-ietf-webtrans-http3-17#section-4.4
+//# To prevent this, WebTransport implementations MUST use the
+//# RESET_STREAM_AT frame [RESET-STREAM-AT] when resetting a WebTransport
+//# data stream, with a Reliable Size set to the size of the WebTransport
+//# header on that stream plus any offset provided by the application
+fn reset<S: quic::SendStream<B>, B: Buf>(stream: &mut BufRecvStream<S, B>, header_len: u64) {
+    stream.reset_at(WT_SESSION_GONE, header_len);
 }
 
-fn stop_sending<S: quic::RecvStream, B>(stream: &mut BufRecvStream<S, B>) {
+fn stop_sending<S: quic::RecvStream, B>(stream: &mut BufRecvStream<S, B>, _header_len: u64) {
     stream.stop_sending(WT_SESSION_GONE);
 }
 
 fn reset_and_stop_sending<S: quic::SendStream<B> + quic::RecvStream, B: Buf>(
     stream: &mut BufRecvStream<S, B>,
+    header_len: u64,
 ) {
-    stream.reset(WT_SESSION_GONE);
+    stream.reset_at(WT_SESSION_GONE, header_len);
     stream.stop_sending(WT_SESSION_GONE);
 }
 
@@ -131,7 +147,7 @@ impl<S, B> RecvStream<S, B> {
     pub fn new(stream: BufRecvStream<S, B>) -> Self {
         Self {
             stream,
-            guard: SessionGuard::new(None, |_| {}),
+            guard: SessionGuard::new(None, |_, _| {}, 0),
         }
     }
 }
@@ -140,7 +156,7 @@ impl<S: quic::RecvStream, B: Buf> RecvStream<S, B> {
     pub(crate) fn with_session(stream: BufRecvStream<S, B>, session: Arc<SessionState>) -> Self {
         Self {
             stream,
-            guard: SessionGuard::new(Some(session), stop_sending),
+            guard: SessionGuard::new(Some(session), stop_sending, 0),
         }
     }
 
@@ -246,10 +262,15 @@ impl<S, B> std::fmt::Debug for SendStream<S, B> {
 }
 
 impl<S: quic::SendStream<B>, B: Buf> SendStream<S, B> {
-    pub(crate) fn with_session(stream: BufRecvStream<S, B>, session: Arc<SessionState>) -> Self {
+    /// `header_len` is the size of the WebTransport header sent on the stream
+    pub(crate) fn with_session(
+        stream: BufRecvStream<S, B>,
+        session: Arc<SessionState>,
+        header_len: u64,
+    ) -> Self {
         Self {
             stream,
-            guard: SessionGuard::new(Some(session), reset),
+            guard: SessionGuard::new(Some(session), reset, header_len),
         }
     }
 
@@ -296,8 +317,17 @@ where
             })
     }
 
+    /// Resets the stream, still delivering its WebTransport header if the QUIC implementation and
+    /// the peer support it.
     fn reset(&mut self, reset_code: u64) {
-        self.stream.reset(reset_code)
+        self.reset_at(reset_code, 0)
+    }
+
+    /// Resets the stream like [`quic::SendStream::reset`], but also delivers the first
+    /// `reliable_size` bytes the application wrote, not counting the WebTransport header.
+    fn reset_at(&mut self, reset_code: u64, reliable_size: u64) {
+        let reliable_size = self.guard.header_len.saturating_add(reliable_size);
+        self.stream.reset_at(reset_code, reliable_size)
     }
 
     fn poll_stopped(
@@ -429,10 +459,16 @@ impl<S, B> BidiStream<S, B> {
 }
 
 impl<S: quic::SendStream<B> + quic::RecvStream, B: Buf> BidiStream<S, B> {
-    pub(crate) fn with_session(stream: BufRecvStream<S, B>, session: Arc<SessionState>) -> Self {
+    /// `header_len` is the size of the WebTransport header sent on the stream, which is 0 if the
+    /// peer opened it
+    pub(crate) fn with_session(
+        stream: BufRecvStream<S, B>,
+        session: Arc<SessionState>,
+        header_len: u64,
+    ) -> Self {
         Self {
             stream: Some(stream),
-            guard: SessionGuard::new(Some(session), reset_and_stop_sending),
+            guard: SessionGuard::new(Some(session), reset_and_stop_sending, header_len),
         }
     }
 
@@ -469,8 +505,17 @@ where
         guard.poll(stream, cx, session_gone, |s, cx| s.poll_finish(cx))
     }
 
+    /// Resets the stream, still delivering its WebTransport header if the QUIC implementation and
+    /// the peer support it.
     fn reset(&mut self, reset_code: u64) {
-        self.parts().0.reset(reset_code)
+        self.reset_at(reset_code, 0)
+    }
+
+    /// Resets the stream like [`quic::SendStream::reset`], but also delivers the first
+    /// `reliable_size` bytes the application wrote, not counting the WebTransport header.
+    fn reset_at(&mut self, reset_code: u64, reliable_size: u64) {
+        let (stream, guard) = self.parts();
+        stream.reset_at(reset_code, guard.header_len.saturating_add(reliable_size))
     }
 
     fn poll_stopped(

@@ -1,14 +1,15 @@
 //! Errors reported through `AsyncRead` and `AsyncWrite` keep their meaning.
 
-mod common;
-
+use crate::{
+    h3_quinn,
+    quinn::{self, VarInt},
+};
 use std::{io, time::Duration};
 
+use super::common::{setup, write_var, Setup};
 use bytes::BytesMut;
-use common::{setup, write_var, Setup};
 use h3::quic::StreamErrorIncoming;
 use h3_webtransport::{server::AcceptedBi, stream::BidiStream, WT_SESSION_GONE};
-use quinn::VarInt;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     time::timeout,

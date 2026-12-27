@@ -1,6 +1,7 @@
 [package]
 name = "trev-h3-quinn"
 version.workspace = true
+# The `trev-quinn` feature needs Rust 1.88
 rust-version = "1.74.1"
 authors = ["Jean-Christophe BEGUE <jc.begue@pm.me>"]
 edition = "2021"
@@ -20,12 +21,14 @@ h3 = { workspace = true }
 bytes = "1"
 quinn = { version = "0.11.9", default-features = false, features = [
     "futures-io",
-] }
+], optional = true }
+trev-quinn = { workspace = true, optional = true }
 futures-util = { version = "0.3.28", default-features = false }
 h3-datagram = { workspace = true, optional = true }
 tracing = { version = "0.1.40", optional = true }
 
 [dev-dependencies]
+trev-quinn = { workspace = true, features = ["runtime-tokio", "rustls", "ring"] }
 quinn = { version = "0.11", default-features = false, features = [
     "runtime-tokio",
     "rustls",
@@ -36,5 +39,21 @@ rustls = { version = "0.23", default-features = false, features = ["logging", "r
 tokio = { version = "1", features = ["rt", "macros"] }
 
 [features]
+default = ["quinn"]
+# Upstream's Quinn, at the root of the crate
+quinn = ["dep:quinn"]
+# The trev-quinn fork, in the `trev_quinn` module
+trev-quinn = ["dep:trev-quinn"]
 tracing = ["dep:tracing"]
 datagram = ["dep:h3-datagram"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[[test]]
+name = "quinn"
+required-features = ["quinn"]
+
+[[test]]
+name = "trev_quinn"
+required-features = ["trev-quinn"]

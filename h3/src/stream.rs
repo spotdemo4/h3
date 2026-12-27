@@ -534,6 +534,10 @@ where
         self.stream.reset(reset_code)
     }
 
+    fn reset_at(&mut self, reset_code: u64, reliable_size: u64) {
+        self.stream.reset_at(reset_code, reliable_size)
+    }
+
     fn poll_stopped(
         &mut self,
         cx: &mut std::task::Context<'_>,

@@ -1,7 +1,6 @@
 //! Checks the headers a server adds to its response to the CONNECT request.
 
-mod common;
-
+use super::common;
 use h3::ext::{Protocol, WebTransportDraft};
 use http::{HeaderMap, HeaderValue, StatusCode};
 

@@ -12,7 +12,6 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use anyhow::{bail, Context, Result};
 use bytes::Bytes;
 use h3::ext::WebTransportDraft;
-use h3_quinn::quinn;
 use h3_webtransport::client::{Connected, WebTransportSession};
 use http::{HeaderMap, Uri};
 use rustls::pki_types::{pem::PemObject, CertificateDer};
@@ -22,6 +21,10 @@ use tokio::{
     time::timeout,
 };
 use tracing::{error, info};
+
+// The trev-quinn fork, because WebTransport uses RESET_STREAM_AT, which upstream's Quinn lacks. With
+// upstream's Quinn, use `h3_quinn` itself instead.
+use ::h3_quinn::trev_quinn::{self as h3_quinn, quinn};
 
 type Session = WebTransportSession<h3_quinn::Connection, Bytes>;
 

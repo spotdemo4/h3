@@ -418,7 +418,7 @@ where
                 let stream = self.resolver.frame_stream.into_inner();
                 Ok(AcceptedBi::BidiStream(
                     session_id,
-                    BidiStream::with_session(stream, self.session),
+                    BidiStream::with_session(stream, self.session, 0),
                 ))
             }
             // Make the underlying HTTP/3 connection handle the rest

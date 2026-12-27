@@ -27,12 +27,13 @@ workspace = true
 features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"]
 
 [dev-dependencies]
-h3-quinn = { package = "trev-h3-quinn", path = "../h3-quinn", features = ["datagram"] }
+h3-quinn = { package = "trev-h3-quinn", path = "../h3-quinn", features = ["datagram", "trev-quinn"] }
 quinn = { version = "0.11", default-features = false, features = [
     "runtime-tokio",
     "rustls",
     "ring",
 ] }
+trev-quinn = { workspace = true, features = ["runtime-tokio", "rustls", "ring"] }
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std"] }
 tokio = { version = "1", features = ["rt", "macros", "time", "io-util"] }

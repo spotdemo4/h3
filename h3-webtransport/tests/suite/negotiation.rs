@@ -1,7 +1,6 @@
 //! Checks which WebTransport draft a server negotiates with clients advertising different drafts.
 
-mod common;
-
+use super::common;
 use h3::ext::{Protocol, WebTransportDraft};
 use http::StatusCode;
 

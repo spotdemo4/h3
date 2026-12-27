@@ -2,13 +2,19 @@
 
 #![allow(dead_code)]
 
+use crate::{
+    h3_quinn,
+    quinn::{
+        self,
+        crypto::rustls::{QuicClientConfig, QuicServerConfig},
+    },
+};
 use std::{net::Ipv6Addr, sync::Arc};
 
 use bytes::{BufMut, Bytes, BytesMut};
 use h3::ext::{Protocol, WebTransportDraft};
 use h3_webtransport::server::{Accepted, WebTransportSession};
 use http::{HeaderMap, Method, Request, Response};
-use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 pub type Session = WebTransportSession<h3_quinn::Connection, Bytes>;
@@ -140,6 +146,7 @@ pub fn endpoints() -> (quinn::Endpoint, quinn::Endpoint) {
         .with_root_certificates(roots)
         .with_no_client_auth();
     client_crypto.alpn_protocols = vec![b"h3".to_vec()];
+    #[allow(unused_mut)] // Upstream's Quinn needs it
     let mut client = quinn::Endpoint::client((Ipv6Addr::UNSPECIFIED, 0).into()).unwrap();
     client.set_default_client_config(quinn::ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(client_crypto).unwrap(),

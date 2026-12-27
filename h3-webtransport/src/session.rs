@@ -434,10 +434,12 @@ where
                     // Open the stream first
                     let res = ready!(opener.poll_open_bidi(cx))
                         .map_err(|err| p.stream_handler.handle_quic_stream_error(err))?;
-                    let stream =
-                        BidiStream::with_session(BufRecvStream::new(res), (*p.session).clone());
-
                     let buf = WriteBuf::from(BidiStreamHeader::WebTransportBidi(*p.session_id));
+                    let stream = BidiStream::with_session(
+                        BufRecvStream::new(res),
+                        (*p.session).clone(),
+                        buf.remaining() as u64,
+                    );
                     *p.stream = Some((stream, buf));
                 }
             }
@@ -503,9 +505,12 @@ where
                     let send = ready!(opener.poll_open_send(cx))
                         .map_err(|err| p.stream_handler.handle_quic_stream_error(err))?;
                     let send = BufRecvStream::new(send);
-                    let send = SendStream::with_session(send, (*p.session).clone());
-
                     let buf = WriteBuf::from(UniStreamHeader::WebTransportUni(*p.session_id));
+                    let send = SendStream::with_session(
+                        send,
+                        (*p.session).clone(),
+                        buf.remaining() as u64,
+                    );
                     *p.stream = Some((send, buf));
                 }
             }
