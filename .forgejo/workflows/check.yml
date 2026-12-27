@@ -1,0 +1,86 @@
+name: check
+
+# Lints and tests the workspace on this fork's Linux runners with stable Rust. The rest of
+# .github/workflows/CI.yml (the MSRVs, beta, 32-bit, h3spec, fuzzing, the examples and the
+# compliance report) runs only on GitHub.
+#
+# Having a .forgejo/workflows directory also stops Forgejo from running .github/workflows,
+# whose ubuntu-latest jobs no runner here picks up.
+on:
+  push:
+    branches: ["master"]
+  pull_request:
+  workflow_dispatch:
+
+# A pull request's newer push replaces its running checks; pushes to master queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      # gcc builds ring.
+      - name: Initialize
+        uses: spotdemo4/nix-init@41cacdffdb2a65db20e461866dd39267c64cd346 # v1.89.0
+        with:
+          github_token: ${{ secrets.GH_TOKEN }}
+          packages: |
+            nixpkgs#cargo
+            nixpkgs#rustc
+            nixpkgs#clippy
+            nixpkgs#rustfmt
+            nixpkgs#gcc
+
+      # Every check runs even when an earlier one fails.
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      # Without --all-targets, because the tests and examples still have warnings.
+      - name: Run Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace -- -D warnings
+
+      - name: Run Clippy with all features
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-features -- -D warnings
+
+      - name: Build docs
+        if: ${{ !cancelled() }}
+        env:
+          RUSTDOCFLAGS: -Dwarnings
+        run: cargo doc --workspace --no-deps --all-features
+
+  test:
+    name: test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      # gcc builds ring.
+      - name: Initialize
+        uses: spotdemo4/nix-init@41cacdffdb2a65db20e461866dd39267c64cd346 # v1.89.0
+        with:
+          github_token: ${{ secrets.GH_TOKEN }}
+          packages: |
+            nixpkgs#cargo
+            nixpkgs#rustc
+            nixpkgs#gcc
+
+      - name: Test
+        run: |
+          cargo --version
+          cargo test --workspace
+
+      - name: Test with all features
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --all-features

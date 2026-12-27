@@ -8,10 +8,10 @@ name: Safari interop
 # Only the first test decides the job's result. The certificate hash and drafts 02 and 07
 # tests may fail without failing the job.
 #
-# Having a .forgejo/workflows directory also stops Forgejo from running .github/workflows,
-# whose ubuntu-latest jobs no runner here picks up.
+# It runs only on master. Pull requests are linted and tested on Linux by check.yml.
 on:
   push:
+    branches: ["master"]
   workflow_dispatch:
 
 # The runner drives the one Safari on the machine, so runs must not overlap.
