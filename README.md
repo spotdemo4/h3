@@ -60,12 +60,12 @@ The fork is published to crates.io as [`trev-h3`](https://crates.io/crates/trev-
 
 ```toml
 [dependencies]
-h3 = { package = "trev-h3", version = "0.3" }
-h3-quinn = { package = "trev-h3-quinn", version = "0.3", features = ["datagram"] }
-h3-webtransport = { package = "trev-h3-webtransport", version = "0.3" }
+h3 = { package = "trev-h3", version = "0.4" }
+h3-quinn = { package = "trev-h3-quinn", version = "0.4", features = ["datagram"] }
+h3-webtransport = { package = "trev-h3-webtransport", version = "0.4" }
 ```
 
-All four crates share one version, and h3's API is still 0.x, so a minor version can break the API. To use the latest `master` instead, replace `version = "0.3"` with `git = "https://github.com/spotdemo4/h3"`.
+All four crates share one version, and h3's API is still 0.x, so a minor version can break the API. To use the latest `master` instead, replace `version = "0.4"` with `git = "https://github.com/spotdemo4/h3"`.
 
 ### Choosing a Quinn
 
@@ -79,7 +79,7 @@ All four crates share one version, and h3's API is still 0.x, so a minor version
 The `trev_quinn` module has the same contents as the root of the crate, so to switch, change the dependencies and import the module as `h3_quinn`:
 
 ```toml
-h3-quinn = { package = "trev-h3-quinn", version = "0.3", default-features = false, features = ["datagram", "trev-quinn"] }
+h3-quinn = { package = "trev-h3-quinn", version = "0.4", default-features = false, features = ["datagram", "trev-quinn"] }
 ```
 
 ```rust
