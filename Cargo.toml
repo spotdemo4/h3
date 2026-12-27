@@ -23,5 +23,5 @@ h3 = { package = "trev-h3", version = "0.4.0", path = "h3" }
 h3-datagram = { package = "trev-h3-datagram", version = "0.4.0", path = "h3-datagram" }
 h3-quinn = { package = "trev-h3-quinn", version = "0.4.0", path = "h3-quinn" }
 # Setting `package` makes its crate name trev_quinn. Its library is called quinn, like upstream's.
-trev-quinn = { package = "trev-quinn", version = "0.1", default-features = false }
+trev-quinn = { package = "trev-quinn", version = "0.1.1", default-features = false }
 h3-webtransport = { package = "trev-h3-webtransport", version = "0.4.0", path = "h3-webtransport" }
