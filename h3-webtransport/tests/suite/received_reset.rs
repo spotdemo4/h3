@@ -1,14 +1,15 @@
 //! Learning that the peer reset a WebTransport stream without reading from it.
 
-mod common;
-
+use crate::{
+    h3_quinn,
+    quinn::{self, VarInt},
+};
 use std::time::Duration;
 
+use super::common::{setup, write_var, Setup};
 use bytes::BytesMut;
-use common::{setup, write_var, Setup};
 use h3::quic::{BidiStream as _, StreamErrorIncoming};
 use h3_webtransport::{server::AcceptedBi, stream::BidiStream, WT_SESSION_GONE};
-use quinn::VarInt;
 use tokio::time::timeout;
 
 const TIMEOUT: Duration = Duration::from_secs(5);

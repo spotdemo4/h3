@@ -19,6 +19,7 @@ This is `h3-quinn` from the [spotdemo4/h3](https://github.com/spotdemo4/h3) fork
 - Full support for HTTP/3 client and server functionality
 - Optional tracing support
 - Optional datagram support
+- Support for upstream's Quinn, with the default `quinn` feature, and for the [trev-quinn](https://crates.io/crates/trev-quinn) fork, with the `trev-quinn` feature. The fork's types are in `h3_quinn::trev_quinn`. It supports `RESET_STREAM_AT`, which WebTransport uses, and needs Rust 1.88.
 
 ## License
 

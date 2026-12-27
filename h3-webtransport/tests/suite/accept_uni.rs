@@ -1,11 +1,10 @@
 //! Accepting WebTransport unidirectional streams opened by the client.
 
-mod common;
-
+use crate::quinn;
 use std::time::Duration;
 
+use super::common::{setup, write_var, Setup};
 use bytes::BytesMut;
-use common::{setup, write_var, Setup};
 use tokio::{io::AsyncReadExt, time::timeout};
 
 const TIMEOUT: Duration = Duration::from_secs(5);

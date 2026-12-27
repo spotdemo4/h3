@@ -40,6 +40,8 @@ The changes are meant to go upstream. They address [hyperium/h3#347](https://git
 - **Response headers.** `WebTransportSession::accept` takes a `HeaderMap` to add to the response, such as `wt-protocol` to pick one of the protocols the client offered in `wt-available-protocols` ([hyperium/h3#375](https://github.com/hyperium/h3/pull/375)).
 - **STOP_SENDING notification.** `RequestStream::stopped()` on the client and server, and `stopped()` on WebTransport send and bidirectional streams, resolve when the peer sends STOP_SENDING. No write needs to be pending, so a server can `select!` on it while it waits to produce a response and cancel the work as soon as the client loses interest. QUIC backends implement the new `quic::SendStream::poll_stopped`; `h3-quinn` does ([hyperium/h3#404](https://github.com/hyperium/h3/pull/404)).
 - **RESET_STREAM notification.** `RequestStream::received_reset()` on the client and server, and `received_reset()` on WebTransport receive and bidirectional streams, resolve when the peer resets the stream. No read needs to be pending, so a server that stops reading a request body because the application is not ready for more can `select!` on it and cancel the work as soon as the client abandons the request. QUIC backends implement the new `quic::RecvStream::poll_received_reset`; `h3-quinn` does. With `h3-quinn`, it stays pending while Quinn holds data for the stream that has not been read yet, even if the peer resets it: Quinn 0.11.12's own `received_reset` leaves a stale waker behind when the stream has arrived in full, so `h3-quinn` avoids it until a release includes the fix ([quinn-rs/quinn@cdd7940](https://github.com/quinn-rs/quinn/commit/cdd79406522da30fbf01fdbbe305451dd6741cf0)). A reset discards the unread data, so the next read fails with it at once; `select!` on `received_reset()` together with whatever lets the application read again.
+- **Reliable stream resets.** With the [trev-quinn](https://trev.zip/forks/quinn) backend, resetting a WebTransport stream uses `RESET_STREAM_AT`, as the drafts require, so the peer always gets the header that assigns the stream to its session. `quic::SendStream::reset_at` also delivers as much of the application's data as you choose. QUIC backends implement the new method; the default falls back to `reset`, and so does `h3-quinn` if the peer or Quinn doesn't support the extension.
+- **Two versions of Quinn.** `h3-quinn` supports upstream's Quinn and the trev-quinn fork, see [Choosing a Quinn](#choosing-a-quinn).
 - **Fixes:**
   - `WebTransportSession::accept` waits for the client's SETTINGS instead of failing when the CONNECT request arrives first.
   - `WebTransportSession::accept` returns `Accepted::Session` or, for a request that does not ask for a session, `Accepted::NotWebTransport` with the request, its stream and the connection, so the caller can respond and keep serving the connection. It used to send `400 Bad Request` and return a session anyway. `server::is_webtransport_request` checks a request beforehand.
@@ -65,6 +67,25 @@ h3-webtransport = { package = "trev-h3-webtransport", version = "0.3" }
 
 All four crates share one version, and h3's API is still 0.x, so a minor version can break the API. To use the latest `master` instead, replace `version = "0.3"` with `git = "https://github.com/spotdemo4/h3"`.
 
+### Choosing a Quinn
+
+`h3-quinn` has a feature for each version of Quinn it supports. Both can be enabled at the same time.
+
+| Feature | Quinn | Use | Rust | `RESET_STREAM_AT` |
+|---|---|---|---|---|
+| `quinn` (default) | [`quinn`](https://crates.io/crates/quinn) 0.11 | `h3_quinn::Connection` | 1.74.1 | no |
+| `trev-quinn` | [`trev-quinn`](https://crates.io/crates/trev-quinn) 0.1 | `h3_quinn::trev_quinn::Connection` | 1.88 | yes |
+
+The `trev_quinn` module has the same contents as the root of the crate, so to switch, change the dependencies and import the module as `h3_quinn`:
+
+```toml
+h3-quinn = { package = "trev-h3-quinn", version = "0.3", default-features = false, features = ["datagram", "trev-quinn"] }
+```
+
+```rust
+use ::h3_quinn::trev_quinn::{self as h3_quinn, quinn};
+```
+
 See [`examples/webtransport_server.rs`](examples/webtransport_server.rs) for a complete server. [`examples/webtransport_client.rs`](examples/webtransport_client.rs) is a client for it; [`examples/readme.md`](examples/readme.md#webtransport) shows how to run them together.
 
 ## WebTransport drafts
@@ -84,7 +105,7 @@ Not supported:
 - Drafts 00 and 01, which no current client speaks.
 - Draft 12, which reuses draft 07's codepoint but requires flow control.
 - WebTransport flow control in general, so a connection carries one session.
-- The `reset_stream_at` QUIC extension, which drafts 10 and later require of the QUIC layer. Quinn doesn't implement it yet ([quinn-rs/quinn#2676](https://github.com/quinn-rs/quinn/issues/2676)).
+- The `reset_stream_at` QUIC extension with upstream's Quinn, which doesn't implement it yet ([quinn-rs/quinn#2676](https://github.com/quinn-rs/quinn/issues/2676)). Drafts 10 and later require it of the QUIC layer, so use the `trev-quinn` feature for them. A session is also established if the peer lacks the extension, and resets are then plain ones.
 
 Safari 26 offers drafts 07 and 13 but only connects if the server advertises draft 07, so keep `Draft07` enabled for Safari.
 

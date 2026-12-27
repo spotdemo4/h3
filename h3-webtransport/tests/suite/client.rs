@@ -1,11 +1,10 @@
 //! A WebTransport session between an h3-webtransport client and an h3-webtransport server.
 
-mod common;
-
+use crate::{h3_quinn, quinn};
 use std::{sync::Arc, time::Duration};
 
+use super::common::{endpoints, server_h3, write_var};
 use bytes::{Bytes, BytesMut};
-use common::{endpoints, server_h3, write_var};
 use h3::{
     error::StreamError,
     ext::{Protocol, WebTransportDraft},
@@ -26,11 +25,11 @@ type ServerSession = server::WebTransportSession<h3_quinn::Connection, Bytes>;
 type ClientSession = client::WebTransportSession<h3_quinn::Connection, Bytes>;
 type ClientConnected = Connected<h3_quinn::Connection, Bytes>;
 
-struct Pair {
-    server: Arc<ServerSession>,
+pub struct Pair {
+    pub server: Arc<ServerSession>,
     /// The CONNECT request as the server received it
     request: http::Request<()>,
-    client: Arc<ClientSession>,
+    pub client: Arc<ClientSession>,
     /// The server's QUIC connection, to open streams that h3-webtransport would not
     server_conn: quinn::Connection,
     // Keep the client alive
@@ -131,7 +130,7 @@ async fn connect_with(
     }
 }
 
-async fn connect() -> Pair {
+pub async fn connect() -> Pair {
     connect_with(
         &WebTransportDraft::ALL,
         &WebTransportDraft::ALL,

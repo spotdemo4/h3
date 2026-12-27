@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use h3::{ext::WebTransportDraft, server::Connection};
-use h3_quinn::quinn::{self, crypto::rustls::QuicServerConfig};
 use h3_webtransport::server::{self, Accepted, WebTransportSession};
 use http::HeaderMap;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -10,6 +9,13 @@ use structopt::StructOpt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::pin;
 use tracing::{error, info, trace_span};
+
+// The trev-quinn fork, because WebTransport uses RESET_STREAM_AT, which upstream's Quinn lacks. With
+// upstream's Quinn, use `h3_quinn` itself instead.
+use ::h3_quinn::trev_quinn::{
+    self as h3_quinn,
+    quinn::{self, crypto::rustls::QuicServerConfig},
+};
 
 #[derive(StructOpt, Debug)]
 #[structopt(name = "server")]

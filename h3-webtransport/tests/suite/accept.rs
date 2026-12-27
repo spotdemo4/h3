@@ -1,10 +1,8 @@
 //! `WebTransportSession::accept` hands back requests that do not ask for a session.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{client_h3, endpoints, server_h3, setup};
+use super::common::{client_h3, endpoints, server_h3, setup};
 use h3::{
     error::{Code, StreamError},
     ext::{Protocol, WebTransportDraft},

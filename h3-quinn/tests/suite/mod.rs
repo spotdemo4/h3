@@ -1,10 +1,26 @@
-//! Stream priorities reach the Quinn stream.
+//! The tests, which run with each version of Quinn that h3-quinn supports.
+//!
+//! The root of each test crate chooses the version, by importing `h3_quinn` and `quinn`.
+
+mod priority;
+mod reset_at;
+
+// Both versions export the same names
+#[cfg(feature = "datagram")]
+#[allow(unused_imports)]
+use crate::h3_quinn::datagram::{RecvDatagramHandler, SendDatagramHandler};
+#[allow(unused_imports)]
+use crate::h3_quinn::{
+    AcceptBi, AcceptUni, BidiStream, Connection, Endpoint, OpenBi, OpenStreams, OpenUni,
+    RecvStream, SendStream, VarInt,
+};
 
 use std::{net::Ipv6Addr, sync::Arc};
 
-use bytes::Bytes;
-use h3::quic::{BidiStream as _, OpenStreams as _, SendStream as _};
-use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use crate::quinn::{
+    self,
+    crypto::rustls::{QuicClientConfig, QuicServerConfig},
+};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 /// A connected client and server Quinn connection.
@@ -33,6 +49,7 @@ async fn connection() -> (quinn::Connection, quinn::Connection, quinn::Endpoint)
         .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
+    #[allow(unused_mut)] // Upstream's Quinn needs it
     let mut client = quinn::Endpoint::client((Ipv6Addr::UNSPECIFIED, 0).into()).unwrap();
     client.set_default_client_config(quinn::ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(client_crypto).unwrap(),
@@ -41,19 +58,4 @@ async fn connection() -> (quinn::Connection, quinn::Connection, quinn::Endpoint)
     let accepted = tokio::spawn(async move { server.accept().await.unwrap().await.unwrap() });
     let client_conn = client.connect(addr, "localhost").unwrap().await.unwrap();
     (client_conn, accepted.await.unwrap(), client)
-}
-
-#[tokio::test]
-async fn set_priority_reaches_the_quinn_stream() {
-    let (client, _server, _endpoint) = connection().await;
-    let mut conn = h3_quinn::Connection::new(client);
-    let mut stream: h3_quinn::BidiStream<Bytes> =
-        std::future::poll_fn(|cx| conn.poll_open_bidi(cx))
-            .await
-            .unwrap();
-    stream.set_priority(3);
-    let (mut send, _recv) = stream.split();
-    assert_eq!(send.priority(), Some(3));
-    send.set_priority(-7);
-    assert_eq!(send.priority(), Some(-7));
 }

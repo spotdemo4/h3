@@ -1,12 +1,10 @@
 //! Stream priorities set on WebTransport streams and on requests that reach the session reach
 //! the QUIC stream, and read back.
 
-mod common;
-
 use std::time::Duration;
 
+use super::common::{setup, write_var};
 use bytes::BytesMut;
-use common::{setup, write_var};
 use h3::quic::{BidiStream as _, SendStream as _};
 use h3_webtransport::server::AcceptedBi;
 use http::{Method, Request};

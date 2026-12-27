@@ -345,7 +345,7 @@ where
                     let stream = pending.remove(i).into_inner();
                     return Poll::Ready(Ok(Some((
                         session_id,
-                        BidiStream::with_session(stream, self.connect.state().clone()),
+                        BidiStream::with_session(stream, self.connect.state().clone(), 0),
                     ))));
                 }
                 // The stream ended or was reset before its header arrived.

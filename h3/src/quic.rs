@@ -239,6 +239,26 @@ pub trait SendStream<B: Buf> {
     /// Send a QUIC reset code.
     fn reset(&mut self, reset_code: u64);
 
+    /// Resets the stream like [`SendStream::reset`], but still delivers its first
+    /// `reliable_size` bytes, with a [`RESET_STREAM_AT`] frame.
+    ///
+    /// WebTransport needs this, so that the peer always receives the header which tells the
+    /// session that a stream belongs to.
+    ///
+    /// If less than `reliable_size` has been written, everything written so far is delivered.
+    /// Data passed to [`SendStream::send_data`] is written once [`SendStream::poll_ready`]
+    /// completes. Resetting the stream again with the same code can only lower the reliable
+    /// size.
+    ///
+    /// Without support for `RESET_STREAM_AT` by both the implementation and the peer, this is the
+    /// same as [`SendStream::reset`], which the default does.
+    ///
+    /// [`RESET_STREAM_AT`]: https://datatracker.ietf.org/doc/draft-ietf-quic-reliable-stream-reset/
+    fn reset_at(&mut self, reset_code: u64, reliable_size: u64) {
+        let _ = reliable_size;
+        self.reset(reset_code);
+    }
+
     /// Poll for the peer stopping the stream with a `STOP_SENDING` frame.
     ///
     /// This does not need a write to be pending, so it can be polled while waiting for the
